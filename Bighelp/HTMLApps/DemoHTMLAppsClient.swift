@@ -77,8 +77,12 @@ final class DemoHTMLAppsClient: HTMLAppsClient {
             throw WorkspaceClientError.rejected(code: "invalid_request")
         }
         if appID == "a_b10c02" + String(repeating: "1", count: 26) {
+            if ProcessInfo.processInfo.arguments.contains("-test-browser-offline") {
+                throw WorkspaceClientError.rejected(code: "offline")
+            }
             let rows: [BighelpJSONValue] = [("Eiche natur", "139 €"), ("Studio weiß", "179 €"), ("Birke", "129 €")].map {
-                .object(["title": .string($0.0), "price": .string($0.1), "url": .string("https://store.example/desk")])
+                .object(["title": .string($0.0), "price": .string($0.1), "detail": .string("store.example"),
+                         "url": .string("https://store.example/desk")])
             }
             return ["appId": .string(appID), "data": .object(["kind": .string("shopping"), "items": .array(rows)])]
         }

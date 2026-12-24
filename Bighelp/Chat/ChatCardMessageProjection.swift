@@ -161,6 +161,10 @@ struct ChatCardMessageProjection: Equatable, Sendable {
                 continue
             }
 
+            if case .card(let document) = envelope, let app = HTMLAppCard.app(in: document),
+               app.appID.hasPrefix("a_b10c01"), !isStreaming {
+                markdownLines = Self.compactProducts(markdownLines)
+            }
             flushMarkdown()
             projected.append(.card(envelope))
             index = closingIndex + 1
@@ -218,5 +222,37 @@ extension ChatCardMessageProjection {
             }
             .filter { !$0.isEmpty }
             .joined(separator: ". ")
+    }
+}
+
+extension ChatCardMessageProjection {
+    /// Move the redundant standalone shop link onto its priced heading.
+    /// Keep code, unrelated links, and the original copy/export source intact.
+    static func compactProducts(_ lines: [String]) -> [String] {
+        var result: [String] = []
+        var fence: MarkdownCodeFence?
+        var product = false
+        for line in lines {
+            if let active = fence {
+                if active.isClosing(line) { fence = nil }
+            } else if let opening = MarkdownCodeFence.opening(line) {
+                fence = opening
+                product = false
+            } else if line.hasPrefix("#") {
+                product = false
+            } else if let heading = result.last, heading.hasPrefix("### "),
+                      heading.contains("€"), !heading.contains("["),
+                      let link = line.wholeMatch(of: #/\[Bild ansehen\]\((https://[^\s()]+)\)\s*/#),
+                      let url = URL(string: String(link.1)), url.host != nil, url.user == nil, url.password == nil {
+                result[result.count - 1] = "### [\(heading.dropFirst(4))](\(link.1))"
+                product = true
+                continue
+            } else if product, line.wholeMatch(of: #/!\[[^\]]*\]\(https://[^\s()]+\)\s*/#) != nil {
+                product = false
+                continue
+            }
+            result.append(line)
+        }
+        return result
     }
 }

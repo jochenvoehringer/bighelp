@@ -13,7 +13,10 @@ struct HTMLAppCardView: View {
     @Environment(\.chatCardInteractions) private var interactions
     @Environment(\.bighelpLoaderMotionOverride) private var motion
     @Environment(\.scenePhase) private var phase
-    @State private var preview: BrowserPreview?
+    @State private var loaded: BrowserPreview?
+    @State private var loadedKey: PreviewKey?
+    private var key: PreviewKey { PreviewKey(query: query, scope: identity?.scope) }
+    private var preview: BrowserPreview? { loadedKey == key ? loaded : nil }
     private var query: String? {
         // Only a current browser tool call may auto-display the live desktop.
         if app.appID == BrowserPreview.liveID && !cardID.hasPrefix("browser-") { return nil }
@@ -46,10 +49,12 @@ struct HTMLAppCardView: View {
                     Text(app.title)
                         .font(.bighelp(.headline))
                         .foregroundStyle(theme.primaryText)
-                    Text(app.description)
-                        .font(.bighelp(.subheadline))
-                        .foregroundStyle(theme.secondaryText)
-                        .lineLimit(4)
+                    if preview?.rows.isEmpty != false {
+                        Text(app.description)
+                            .font(.bighelp(.subheadline))
+                            .foregroundStyle(theme.secondaryText)
+                            .lineLimit(browser ? 1 : 4)
+                    }
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
@@ -96,9 +101,18 @@ struct HTMLAppCardView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("html-app.card")
         .onAppear(perform: readAnswered)
-        .task(id: PreviewKey(query: query, scope: identity?.scope, active: watching)) {
-            preview = nil
+        .task(id: Request(key: key, active: watching)) {
+            let requestKey = key
+            if loadedKey != requestKey || live {
+                loaded = nil
+                loadedKey = requestKey
+            }
             guard let query, let scope = identity?.scope, watching else { return }
+            if !live, loaded == nil {
+                let saved = await BrowserResultCache.shared.load(scope: scope, query: query)
+                guard !Task.isCancelled, loadedKey == requestKey else { return }
+                loaded = saved
+            }
             if live && scope.profileID != "default" { return }
             do {
                 try await Task.sleep(for: .milliseconds(250))
@@ -107,8 +121,14 @@ struct HTMLAppCardView: View {
                     let data = try? await host.api.data(agentID: scope.profileID, appID: query)
                     try Task.checkCancellation()
                     guard HTMLAppHost.connection()?.scope == host.scope else { return }
-                    preview = data?.json.flatMap(BrowserPreview.parse)
-                    if !live { return }
+                    guard loadedKey == requestKey else { return }
+                    if !live {
+                        guard let json = data?.json, let result = BrowserPreview.result(json) else { return }
+                        loaded = result
+                        await BrowserResultCache.shared.save(json, scope: scope, query: query)
+                        return
+                    }
+                    loaded = data?.json.flatMap(BrowserPreview.parse)
                     try await Task.sleep(for: .seconds(5))
                 } while !Task.isCancelled
             } catch { return }
@@ -125,6 +145,10 @@ struct HTMLAppCardView: View {
     private struct PreviewKey: Equatable {
         let query: String?
         let scope: ChatCardInteractionScope?
+    }
+
+    private struct Request: Equatable {
+        let key: PreviewKey
         let active: Bool
     }
 
@@ -153,7 +177,7 @@ struct HTMLAppCardView: View {
 
 /// The preview namespace uses a separate read-only data ID. Scrolling past a result
 /// must neither open its tab nor reset its idle timer.
-struct BrowserPreview: Decodable {
+struct BrowserPreview: Codable, Sendable {
     static let liveID = "a_" + HTMLAppHash.sha256(Data("docker-browser.v1.default".utf8)).prefix(32)
     static var liveCard: HTMLAppCard {
         HTMLAppCard(appID: liveID, title: "Browser", description: "HERMES", sendsAnswers: false, isLive: true)
@@ -166,7 +190,7 @@ struct BrowserPreview: Decodable {
         return "a_b10c02" + app.appID.dropFirst(8)
     }
 
-    struct Item: Decodable {
+    struct Item: Codable, Sendable {
         let title: String
         let url: String
         let image, price, previous, detail, address: String?
@@ -177,6 +201,15 @@ struct BrowserPreview: Decodable {
                   link.user == nil, link.password == nil, link.port == nil || link.port == 443,
                   let host = link.host, host.contains("."), !host.hasSuffix(".local") else { return nil }
             return link
+        }
+
+        var displayDetail: String? {
+            guard let detail, !detail.isEmpty else { return nil }
+            func domain(_ text: String) -> String {
+                let lower = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                return lower.hasPrefix("www.") ? String(lower.dropFirst(4)) : lower
+            }
+            return domain(detail) == domain(destination?.host ?? "") ? nil : detail
         }
 
         var route: URL? {
@@ -197,6 +230,11 @@ struct BrowserPreview: Decodable {
               let value = try? JSONDecoder().decode(Self.self, from: Data(json.utf8)),
               value.paused != true, value.frame != nil || !value.rows.isEmpty else { return nil }
         return value
+    }
+
+    static func result(_ json: String) -> Self? {
+        guard let value = parse(json), value.frame == nil, !value.rows.isEmpty else { return nil }
+        return Self(kind: value.kind, frame: nil, items: value.rows, paused: nil)
     }
 
     var symbol: String {
@@ -243,7 +281,7 @@ private struct BrowserResultRows: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(verbatim: row.title).font(.bighelp(.subheadline, weight: .semibold)).lineLimit(2)
                                 Text(verbatim: url.host ?? "").font(.bighelp(.caption)).foregroundStyle(theme.secondaryText)
-                                if let detail = row.detail, !detail.isEmpty {
+                                if let detail = row.displayDetail {
                                     Text(verbatim: String(detail.prefix(140))).font(.bighelp(.caption)).lineLimit(3)
                                 }
                                 if let price = row.price, !price.isEmpty {

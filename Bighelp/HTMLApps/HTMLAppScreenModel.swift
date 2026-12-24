@@ -177,3 +177,35 @@ final class HTMLAppScreenModel {
         answerContinuation = nil
     }
 }
+
+/// Reuse the bounded HTML disk store in a separate directory. Never persist a live screen.
+actor BrowserResultCache {
+    static let shared = BrowserResultCache()
+    private let store: HTMLAppCache
+
+    init(folder: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("BighelpBrowserResults", isDirectory: true)) {
+        store = HTMLAppCache(folder: folder)
+    }
+
+    private func namespace(_ scope: ChatCardInteractionScope, _ query: String) -> String? {
+        guard scope.isUsable, query.hasPrefix("a_b10c02"), HTMLAppCard.isAppID(query),
+              let data = try? JSONEncoder().encode([scope.authorityID, scope.profileID, scope.conversationID])
+        else { return nil }
+        return HTMLAppHash.sha256(data)
+    }
+
+    func load(scope: ChatCardInteractionScope, query: String) -> BrowserPreview? {
+        guard let key = namespace(scope, query),
+              let saved = store.html(scope: key, agentID: "results", appID: query) else { return nil }
+        return BrowserPreview.result(saved.html)
+    }
+
+    func save(_ json: String, scope: ChatCardInteractionScope, query: String) {
+        guard let key = namespace(scope, query), let result = BrowserPreview.result(json),
+              let data = try? JSONEncoder().encode(result), data.count <= 1_048_576 else { return }
+        store.store(String(decoding: data, as: UTF8.self), scope: key, agentID: "results", appID: query)
+    }
+
+    func eraseAll() { store.eraseAll() }
+}

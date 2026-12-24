@@ -104,6 +104,12 @@ final class HTMLAppsUITests: BighelpUITestCase {
             let loaded = row.waitForExistence(timeout: 15)
             save("browser-results-\(appearance)", app.screenshot())
             XCTAssertTrue(loaded)
+            XCTAssertFalse(app.staticTexts["Zwei Modelle kosten weniger als 150 €."].exists)
+            app.terminate()
+            app.launchArguments.append("-test-browser-offline")
+            app.launch()
+            XCTAssertTrue(element("browser.result.2", in: app).waitForExistence(timeout: 12))
+            XCTAssertTrue(app.staticTexts["Eiche natur"].exists || element("browser.result.0", in: app).exists)
             let open = app.buttons.matching(identifier: "html-app.open").firstMatch
             guard open.waitForExistence(timeout: 5) else { XCTFail("No browser button"); return }
             open.tap()

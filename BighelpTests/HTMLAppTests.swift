@@ -322,3 +322,45 @@ struct BrowserPreviewTests {
         #expect(BrowserPreview.parse("invalid") == nil)
     }
 }
+
+extension BrowserPreviewTests {
+    @Test func offlineResultsStayScopedAndNeverStoreLiveFrames() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = BrowserResultCache(folder: folder)
+        let id = "a_b10c02" + String(repeating: "1", count: 26)
+        let scope = ChatCardInteractionScope(authorityID: "host", profileID: "agent", conversationID: "chat")
+        let json = #"{"kind":"shopping","items":[{"title":"Desk","url":"https://www.shop.example/desk","detail":"shop.example","price":"€99","image":"data:image/jpeg;base64,AA=="}]}"#
+        await cache.save(json, scope: scope, query: id)
+        await cache.save("{}", scope: scope, query: id)
+        await cache.save(#"{"frame":"live"}"#, scope: scope, query: id)
+        await cache.save(json, scope: scope, query: BrowserPreview.liveID)
+        let reopened = BrowserResultCache(folder: folder)
+        let result = await reopened.load(scope: scope, query: id)
+        #expect(result?.rows.first?.price == "€99")
+        #expect(result?.rows.first?.displayDetail == nil)
+        #expect(result?.rows.first?.image == "data:image/jpeg;base64,AA==")
+        #expect(await reopened.load(scope: scope, query: BrowserPreview.liveID) == nil)
+        for parts in [("other","agent","chat"), ("host","other","chat"), ("host","agent","other")] {
+            let other = ChatCardInteractionScope(authorityID: parts.0, profileID: parts.1, conversationID: parts.2)
+            #expect(await reopened.load(scope: other, query: id) == nil)
+        }
+        await cache.eraseAll()
+        #expect(await reopened.load(scope: scope, query: id) == nil)
+    }
+
+    @Test func compactShoppingMessageKeepsProductLink() {
+        let lines = ["### Desk – 99 €", "[Bild ansehen](https://shop.example/desk)  ", "Notes",
+                     "![Desk](https://shop.example/desk.jpg)"]
+        #expect(ChatCardMessageProjection.compactProducts(lines) == ["### [Desk – 99 €](https://shop.example/desk)", "Notes"])
+        let code = ["```md"] + lines + ["```"]
+        #expect(ChatCardMessageProjection.compactProducts(code) == code)
+        let card = HTMLAppCard(appID: "a_b10c01" + String(repeating: "1", count: 26), title: "Desk",
+                               description: "Shopping", sendsAnswers: false, isLive: true)
+        let source = lines.joined(separator: "\n") + "\n" + HTMLAppsFixture.fenced(card)
+        let projection = ChatCardMessageProjection(source: source, role: .assistant)
+        #expect(projection.segments.first == .markdown(MarkdownDocument("### [Desk – 99 €](https://shop.example/desk)\nNotes")))
+        #expect(projection.cardIDs.count == 1)
+        #expect(ChatCardMessageProjection.compactProducts(["Notes", lines[1]]) == ["Notes", lines[1]])
+    }
+}
