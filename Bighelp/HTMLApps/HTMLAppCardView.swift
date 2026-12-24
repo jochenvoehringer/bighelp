@@ -1,4 +1,5 @@
 import SwiftUI
+import ImageIO
 
 /// An agent's app in the chat (DESIGN.md › Agents' apps): an icon, the title, the agent's
 /// description, what the app does ("Sends answers", "Live data"), and Open App. The chat only ever
@@ -10,6 +11,17 @@ struct HTMLAppCardView: View {
     let cardID: String
 
     @Environment(\.chatCardInteractions) private var interactions
+    @Environment(\.bighelpLoaderMotionOverride) private var motion
+    @Environment(\.scenePhase) private var phase
+    @State private var preview: BrowserPreview?
+    private var query: String? {
+        // Only a current browser tool call may auto-display the live desktop.
+        if app.appID == BrowserPreview.liveID && !cardID.hasPrefix("browser-") { return nil }
+        return BrowserPreview.queryID(for: app)
+    }
+    private var watching: Bool { phase == .active && !isOpen && motion.sceneInactive != true }
+    private var live: Bool { query == BrowserPreview.liveID }
+    private var browser: Bool { query != nil }
     @State private var isOpen = false
     @State private var hasAnswered = false
     @BighelpThemeReader private var theme
@@ -24,7 +36,7 @@ struct HTMLAppCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: BighelpTokens.space12) {
-                Image(systemName: "apps.iphone")
+                Image(systemName: browser ? (preview?.symbol ?? "globe") : "apps.iphone")
                     .font(.bighelp(.title3, weight: .semibold))
                     .foregroundStyle(theme.actionForeground)
                     .frame(width: 44, height: 44)
@@ -43,7 +55,13 @@ struct HTMLAppCardView: View {
                 Spacer(minLength: 0)
             }
             .accessibilityElement(children: .combine)
-            if app.sendsAnswers || app.isLive {
+            if let preview, browser {
+                BrowserResultRows(preview: preview) { isOpen = true }
+            }
+            if browser {
+                if live && preview?.frame != nil { tag("Live", symbol: nil) }
+                if !live { tag("Ergebnis", symbol: "bookmark") }
+            } else if app.sendsAnswers || app.isLive {
                 HStack(spacing: BighelpTokens.space8) {
                     if app.sendsAnswers { tag("Sends answers", symbol: "arrowshape.turn.up.left") }
                     if app.isLive { tag("Live data", symbol: nil) }
@@ -57,7 +75,7 @@ struct HTMLAppCardView: View {
             Button {
                 isOpen = true
             } label: {
-                Text("Open App")
+                Text(browser ? "Browser öffnen" : "Open App")
                     .font(.bighelp(.body, weight: .semibold))
                     .foregroundStyle(theme.actionForeground)
                     .frame(maxWidth: .infinity, minHeight: max(46, BighelpTokens.hitTarget))
@@ -78,6 +96,23 @@ struct HTMLAppCardView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("html-app.card")
         .onAppear(perform: readAnswered)
+        .task(id: PreviewKey(query: query, scope: identity?.scope, active: watching)) {
+            preview = nil
+            guard let query, let scope = identity?.scope, watching else { return }
+            if live && scope.profileID != "default" { return }
+            do {
+                try await Task.sleep(for: .milliseconds(250))
+                repeat {
+                    guard let host = HTMLAppHost.connection(), host.scope == scope.authorityID else { return }
+                    let data = try? await host.api.data(agentID: scope.profileID, appID: query)
+                    try Task.checkCancellation()
+                    guard HTMLAppHost.connection()?.scope == host.scope else { return }
+                    preview = data?.json.flatMap(BrowserPreview.parse)
+                    if !live { return }
+                    try await Task.sleep(for: .seconds(5))
+                } while !Task.isCancelled
+            } catch { return }
+        }
         .bighelpFullScreenCover(isPresented: $isOpen, onDismiss: readAnswered) {
             if let interactions, let identity {
                 HTMLAppScreen(app: app, agentID: interactions.scope.profileID, send: { message in
@@ -85,6 +120,12 @@ struct HTMLAppCardView: View {
                 })
             }
         }
+    }
+
+    private struct PreviewKey: Equatable {
+        let query: String?
+        let scope: ChatCardInteractionScope?
+        let active: Bool
     }
 
     private func readAnswered() {
@@ -107,5 +148,133 @@ struct HTMLAppCardView: View {
         .padding(.vertical, 4)
         .background(theme.canvas, in: .capsule)
         .overlay { Capsule().stroke(theme.border, lineWidth: 0.5) }
+    }
+}
+
+/// The preview namespace uses a separate read-only data ID. Scrolling past a result
+/// must neither open its tab nor reset its idle timer.
+struct BrowserPreview: Decodable {
+    static let liveID = "a_" + HTMLAppHash.sha256(Data("docker-browser.v1.default".utf8)).prefix(32)
+    static var liveCard: HTMLAppCard {
+        HTMLAppCard(appID: liveID, title: "Browser", description: "HERMES", sendsAnswers: false, isLive: true)
+    }
+
+    static func queryID(for app: HTMLAppCard) -> String? {
+        guard app.isLive, !app.sendsAnswers, HTMLAppCard.isAppID(app.appID) else { return nil }
+        if app.appID == liveID { return liveID }
+        guard app.appID.hasPrefix("a_b10c01") else { return nil }
+        return "a_b10c02" + app.appID.dropFirst(8)
+    }
+
+    struct Item: Decodable {
+        let title: String
+        let url: String
+        let image, price, previous, detail, address: String?
+
+        var destination: URL? {
+            guard title.count <= 160, !title.isEmpty, url.count <= 2048,
+                  let link = URL(string: url), link.scheme == "https",
+                  link.user == nil, link.password == nil, link.port == nil || link.port == 443,
+                  let host = link.host, host.contains("."), !host.hasSuffix(".local") else { return nil }
+            return link
+        }
+
+        var route: URL? {
+            guard let address, !address.isEmpty, address.count <= 200 else { return nil }
+            var components = URLComponents(string: "https://maps.apple.com/")
+            components?.queryItems = [URLQueryItem(name: "daddr", value: address)]
+            return components?.url
+        }
+    }
+
+    let kind, frame: String?
+    let items: [Item]?
+    let paused: Bool?
+    var rows: [Item] { Array((items ?? []).filter { $0.destination != nil }.prefix(5)) }
+
+    static func parse(_ json: String) -> Self? {
+        guard json.utf8.count <= 1_048_576,
+              let value = try? JSONDecoder().decode(Self.self, from: Data(json.utf8)),
+              value.paused != true, value.frame != nil || !value.rows.isEmpty else { return nil }
+        return value
+    }
+
+    var symbol: String {
+        switch kind {
+        case "shopping": "bag"
+        case "restaurant": "fork.knife"
+        case "travel": "suitcase"
+        case "tracking": "shippingbox"
+        case "map": "map"
+        default: "globe"
+        }
+    }
+}
+
+private struct BrowserResultRows: View {
+    let preview: BrowserPreview
+    let open: () -> Void
+    @BighelpThemeReader private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let frame = thumbnail(preview.frame, size: 800) {
+                Button(action: open) {
+                    Image(uiImage: frame).resizable().scaledToFill()
+                        .frame(maxWidth: .infinity).frame(height: 220, alignment: .top)
+                        .clipShape(.rect(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open browser")
+                .accessibilityIdentifier("browser.preview")
+            }
+            ForEach(Array(preview.rows.enumerated()), id: \.offset) { index, row in
+                if let url = row.destination {
+                    if index > 0 { Divider() }
+                    Link(destination: url) {
+                        HStack(spacing: 12) {
+                            if let photo = thumbnail(row.image, size: 200) {
+                                Image(uiImage: photo).resizable().scaledToFill()
+                                    .frame(width: 72, height: 80).clipShape(.rect(cornerRadius: 10))
+                            } else {
+                                Image(systemName: preview.symbol).frame(width: 36, height: 44)
+                                    .foregroundStyle(theme.action)
+                            }
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(verbatim: row.title).font(.bighelp(.subheadline, weight: .semibold)).lineLimit(2)
+                                Text(verbatim: url.host ?? "").font(.bighelp(.caption)).foregroundStyle(theme.secondaryText)
+                                if let detail = row.detail, !detail.isEmpty {
+                                    Text(verbatim: String(detail.prefix(140))).font(.bighelp(.caption)).lineLimit(3)
+                                }
+                                if let price = row.price, !price.isEmpty {
+                                    HStack {
+                                        Text(verbatim: String(price.prefix(32))).bold()
+                                        if let previous = row.previous, !previous.isEmpty {
+                                            Text(verbatim: String(previous.prefix(32))).strikethrough()
+                                                .foregroundStyle(theme.secondaryText)
+                                        }
+                                    }.font(.bighelp(.subheadline))
+                                }
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "arrow.up.right").font(.bighelp(.caption)).foregroundStyle(theme.secondaryText)
+                        }.foregroundStyle(theme.primaryText).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityIdentifier("browser.result.\(index)")
+                    if let route = row.route {
+                        Link(destination: route) { Label("Route", systemImage: "location.fill").frame(minHeight: 44) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func thumbnail(_ uri: String?, size: Int) -> UIImage? {
+        let prefix = "data:image/jpeg;base64,"
+        guard let uri, uri.hasPrefix(prefix), let data = Data(base64Encoded: String(uri.dropFirst(prefix.count))),
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: size
+              ] as CFDictionary) else { return nil }
+        return UIImage(cgImage: image)
     }
 }

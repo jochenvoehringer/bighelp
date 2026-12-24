@@ -37,6 +37,7 @@ enum ChatCanvasRow: Identifiable, Equatable {
     case connector(ConnectorCardStore.Card)
     /// An agent asks to use a Device access tool that's off (`DeviceAccessCardStore`).
     case deviceAccess(DeviceAccessCardStore.Card)
+    case browserPreview(String)
     case pending(String, Bool)
     /// A group member Hermes reports writing right now.
     case botTyping(TimelineSender)
@@ -71,6 +72,7 @@ enum ChatCanvasRow: Identifiable, Equatable {
         case .directClarification(let prompt): "chat.direct-clarification.\(prompt.id)"
         case .connector(let card): "chat.connector.\(card.id)"
         case .deviceAccess(let card): "chat.device-access.\(card.id)"
+        case .browserPreview(let turn): "browser-" + turn
         case .pending: "chat-pending"
         case .botTyping(let sender): "chat.bot-typing:\(sender.id)"
         case .failure: "chat.failure"

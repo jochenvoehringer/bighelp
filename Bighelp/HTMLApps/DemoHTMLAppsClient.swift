@@ -76,6 +76,16 @@ final class DemoHTMLAppsClient: HTMLAppsClient {
         guard payload["agentId"]?.string?.isEmpty == false, let appID = payload["appId"]?.string else {
             throw WorkspaceClientError.rejected(code: "invalid_request")
         }
+        if appID == "a_b10c02" + String(repeating: "1", count: 26) {
+            let rows: [BighelpJSONValue] = [("Eiche natur", "139 €"), ("Studio weiß", "179 €"), ("Birke", "129 €")].map {
+                .object(["title": .string($0.0), "price": .string($0.1), "url": .string("https://store.example/desk")])
+            }
+            return ["appId": .string(appID), "data": .object(["kind": .string("shopping"), "items": .array(rows)])]
+        }
+        if appID == "a_b10c01" + String(repeating: "1", count: 26) {
+            apps[appID] = App(title: "Drei Schreibtische", description: "Demo", sendsAnswers: false,
+                              html: "<h1>Eiche natur · Studio weiß · Birke</h1>", data: nil)
+        }
         guard let app = apps[appID] else { throw WorkspaceClientError.rejected(code: "app_not_found") }
         let now = clock()
         switch operation {

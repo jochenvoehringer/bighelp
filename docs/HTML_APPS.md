@@ -35,6 +35,30 @@ props, and the card validator uses the same reader, so a card that validates alw
 `HTMLAppCardView` shows an icon, the title, the description, a "Sends answers" or "Live data" tag,
 and **Open App**. After the person sent an answer from the app, the card says "You sent an answer".
 
+## Browser previews in this fork
+
+This experiment uses the existing four card props and a companion Hermes plugin.
+The ordinary app ID still opens the HTML page. A new browser result uses
+`a_b10c01` followed by 26 random lowercase hex digits. The host serves its saved
+preview via `html-apps/data` with the prefix replaced by `a_b10c02`. That read
+must work without opening a browser, changing focus or extending the tab lifetime.
+Keep previews scoped to the same host and agent as the original result.
+
+The data object can contain a `kind` (search, shopping, restaurant, travel, map
+or tracking) and an `items` array. Each row has a title and an HTTPS URL.
+Optional fields are image (inline JPEG data URI), price, previous, detail and
+address. The client shows at most five rows. It opens external links or directions
+only after a tap. The host should omit private details and use generic carrier links
+for tracking. A missing preview leaves the normal title, summary and open button.
+
+A live browser tool call in the default agent's direct chat has its own row.
+While visible, it reads a JPEG frame every five seconds using the dedicated
+browser app ID derived from `docker-browser.v1.default`. An old message containing
+that ID must never subscribe to the current desktop on its own.
+
+Use `-use-demo-fixtures -test-html-apps -test-browser-results -start-chat`
+for the offline comparison example.
+
 ## The page
 
 `HTMLAppScreen` shows the app full screen, with **Done**, the title, and "Live, updated 2:14 PM"

@@ -18,6 +18,10 @@ extension ChatView {
                 rows.append(.divider("Group chat started"))
             }
             rows += transcript()
+            if model.isSending, model.memberIDs == ["default"], let turn = model.nativeTurnID,
+               model.activityLedger.events(for: turn).contains(where: { $0.toolName == "mcp__agentbrowser__browser" }) {
+                rows.append(.browserPreview(turn))
+            }
             rows += model.stagedSends.map { ChatCanvasRow.staged($0.item) }
             rows += model.bigFileSends.map(ChatCanvasRow.staged)
         }
@@ -172,6 +176,8 @@ extension ChatView {
     private func canvasRowContent(_ row: ChatCanvasRow) -> some View {
         switch row {
         case .transcript(let row): transcriptRow(row)
+        case .browserPreview(let turn):
+            HTMLAppCardView(app: BrowserPreview.liveCard, cardID: "browser-" + turn)
         case .workTrailHeader(let turn, let isLive):
             ChatWorkTrailCard(turn: turn, rendersExpandedEvents: false, isLive: isLive,
                               waiting: activityWaiting(for: turn), onDisclosureChange: beginDisclosureReview)

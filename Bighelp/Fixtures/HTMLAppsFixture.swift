@@ -45,7 +45,7 @@ extension ConversationFixtures {
     static var htmlAppsPreview: SessionRecord {
         let agent = TimelineSender.agent(id: "finance", snapshot: .init(name: "Avery Park"))
         let person = TimelineSender.user(snapshot: .init(name: "You"))
-        let items = [
+        var items = [
             TimelineItem(id: "html-apps-q1", role: .human, sender: person,
                          content: .message("Can you make a little app to split our weekend trip budget?"),
                          metadata: .init(sourceOrder: 1)),
@@ -61,6 +61,12 @@ extension ConversationFixtures {
                                            + HTMLAppsFixture.fenced(HTMLAppsFixture.gardenWatch)),
                          metadata: .init(sourceOrder: 30)),
         ]
+        if ProcessInfo.processInfo.arguments.contains("-test-browser-results") {
+            let card = HTMLAppCard(appID: "a_b10c01" + String(repeating: "1", count: 26), title: "Drei Schreibtische",
+                                   description: "Zwei Modelle kosten weniger als 150 €.", sendsAnswers: false, isLive: true)
+            items = [TimelineItem(id: "desk-results", role: .assistant, sender: agent,
+                                  content: .message(HTMLAppsFixture.fenced(card)), metadata: .init(sourceOrder: 1))]
+        }
         return SessionRecord(id: "demo-finance", kind: .direct, agentIDs: ["finance"], title: "Apps",
                              items: items, hasAcceptedMessage: true)
     }

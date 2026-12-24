@@ -303,3 +303,22 @@ final class HTMLAppsFakeClient: HTMLAppsClient {
         return replies[operation] ?? [:]
     }
 }
+
+@MainActor
+struct BrowserPreviewTests {
+    @Test func separatesBrowserResultsFromUnrelatedApps() {
+        let app = HTMLAppCard(appID: "a_b10c01" + String(repeating: "1", count: 26), title: "Search",
+                              description: "Three results", sendsAnswers: false, isLive: true)
+        #expect(BrowserPreview.queryID(for: app) == "a_b10c02" + String(repeating: "1", count: 26))
+        #expect(BrowserPreview.queryID(for: HTMLAppsFixture.gardenWatch) == nil)
+    }
+
+    @Test func untrustedResults() throws {
+        let json = #"{"kind":"shopping","items":[{"title":"Desk","url":"https://shop.example/desk","price":"€99"},{"title":"Unsafe","url":"file:///tmp/x"},{"title":"Bad","url":"https://user@shop.example/"}]}"#
+        let preview = try #require(BrowserPreview.parse(json))
+        #expect(preview.rows.count == 1)
+        #expect(preview.rows.first?.price == "€99")
+        #expect(BrowserPreview.parse(#"{"paused":true,"frame":"x"}"#) == nil)
+        #expect(BrowserPreview.parse("invalid") == nil)
+    }
+}

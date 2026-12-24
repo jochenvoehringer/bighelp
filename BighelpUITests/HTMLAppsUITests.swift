@@ -92,6 +92,26 @@ final class HTMLAppsUITests: BighelpUITestCase {
         browser.terminate()
     }
 
+    @MainActor
+    func testBrowserResults() throws {
+        for appearance in ["light", "dark"] {
+            let app = makeApp()
+            app.launchArguments = ["-use-demo-fixtures", "-disable-demo-delays", "-test-html-apps",
+                                   "-test-browser-results", "-start-chat", "-loopdy.settings.nerd-mode", "NO",
+                                   "-loopdy.demo.appearance", appearance]
+            app.launch()
+            let row = element("browser.result.0", in: app)
+            let loaded = row.waitForExistence(timeout: 15)
+            save("browser-results-\(appearance)", app.screenshot())
+            XCTAssertTrue(loaded)
+            let open = app.buttons.matching(identifier: "html-app.open").firstMatch
+            guard open.waitForExistence(timeout: 5) else { XCTFail("No browser button"); return }
+            open.tap()
+            XCTAssertTrue(element("html-app.screen", in: app).waitForExistence(timeout: 5))
+            app.terminate()
+        }
+    }
+
     // MARK: Helpers
 
     @MainActor
