@@ -307,6 +307,23 @@ final class HTMLAppsFakeClient: HTMLAppsClient {
 
 @MainActor
 struct BrowserPreviewTests {
+    @Test func hideOnlyCompleteShoppingLists() {
+        let urls = ["https://shop.example/a", "https://shop.example/b"]
+        let doc = MarkdownDocument("""
+        Picks
+
+        - [A](https://shop.example/a) – 10 € ![Produkt](https://cdn.example/a)
+        - [B](https://shop.example/b) – 20 € (kein Foto geprüft)
+
+        Members only.
+        """)
+        #expect(doc.withoutShoppingList(urls) == MarkdownDocument("Picks\n\nMembers only."))
+        #expect(doc.withoutShoppingList([]) == doc)
+        #expect(doc.withoutShoppingList([urls[0]]) == doc)
+        let other = MarkdownDocument("- [Info](https://shop.example/a)")
+        #expect(other.withoutShoppingList([urls[0]]) == other)
+    }
+
     @Test func browserFramesRequireActiveMatchingProfile() {
         let app = BrowserPreview.liveCard(for: "finance")
         #expect(BrowserPreview.queryID(for: app, profile: "finance", activeTurn: true) == app.appID)

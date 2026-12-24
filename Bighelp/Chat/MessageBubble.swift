@@ -130,6 +130,7 @@ struct MessageBubble: View {
     /// Who "your previous message" is in a reply drawn above this message.
     let replyAgentName: String
 
+    @State private var shoppingURLs: [String] = []
     @State private var isSelectingText = false
     @State private var isSharing = false
     @State private var isCopied = false
@@ -599,6 +600,7 @@ struct MessageBubble: View {
         proseLineSpacing: CGFloat
     ) -> some View {
         mixedAssistantSegments(projection, citationLinks: citationLinks, interaction: interaction, proseLineSpacing: proseLineSpacing)
+            .onPreferenceChange(ShoppingLinksKey.self) { shoppingURLs = $0 }
             .modifier(ChatCardCopyContextReader(context: cardCopyContext))
     }
 
@@ -611,8 +613,11 @@ struct MessageBubble: View {
         VStack(alignment: .leading, spacing: BighelpTokens.space12) {
             ForEach(Array(projection.segments.enumerated()), id: \.offset) { _, segment in
                 switch segment {
-                case .markdown(let document):
-                    if uiV3Enabled {
+                case .markdown(let original):
+                    let document = original.withoutShoppingList(shoppingURLs)
+                    if document.blocks.isEmpty {
+                        EmptyView()
+                    } else if uiV3Enabled {
                         NativeInlineSelectableMarkdownTextView(
                             document: document,
                             speakerName: speakerName,

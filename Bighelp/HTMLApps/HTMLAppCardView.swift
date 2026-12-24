@@ -76,6 +76,8 @@ struct HTMLAppCardView: View {
             .accessibilityElement(children: .combine)
             if let preview, browser {
                 BrowserResultRows(preview: preview) { isOpen = true }
+                    .preference(key: ShoppingLinksKey.self,
+                                value: !live && preview.kind == "shopping" ? preview.rows.map(\.url) : [])
             }
             if browser {
                 if live && preview?.frame != nil { tag("Live", symbol: nil) }
@@ -106,7 +108,11 @@ struct HTMLAppCardView: View {
             .accessibilityIdentifier("html-app.open")
         }
         .padding(BighelpTokens.space16)
+        #if targetEnvironment(macCatalyst)
+        .frame(maxWidth: preview?.kind == "shopping" ? 560 : 420, alignment: .leading)
+        #else
         .frame(maxWidth: 420, alignment: .leading)
+        #endif
         .background(theme.surface, in: .rect(cornerRadius: BighelpCardDesignTokens.cornerRadius, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: BighelpCardDesignTokens.cornerRadius, style: .continuous)
@@ -364,10 +370,43 @@ struct BrowserPreview: Codable, Sendable {
     }
 }
 
+struct ShoppingLinksKey: PreferenceKey {
+    static let defaultValue: [String] = []
+    static func reduce(value: inout [String], nextValue: () -> [String]) {
+        value += nextValue()
+    }
+}
+
+extension MarkdownDocument {
+    // Keep the original answer for copy/share and when the card hasn't loaded.
+    func withoutShoppingList(_ urls: [String]) -> MarkdownDocument {
+        guard !urls.isEmpty else { return self }
+        return MarkdownDocument(blocks: blocks.filter { block in
+            let items: [String]
+            switch block {
+            case .unorderedList(let list), .orderedList(_, let list): items = list
+            default: return true
+            }
+            guard items.count == urls.count else { return true }
+            return !zip(items, urls).allSatisfy { item, url in
+                item.hasPrefix("[") && !item.contains("\n") &&
+                    BrowserPreview.products(in: item).first?.item.url == url
+            }
+        })
+    }
+}
+
 private struct BrowserResultRows: View {
     let preview: BrowserPreview
     let open: () -> Void
     @BighelpThemeReader private var theme
+
+    private var photoSize: CGSize {
+        #if targetEnvironment(macCatalyst)
+        if preview.kind == "shopping" { return CGSize(width: 120, height: 104) }
+        #endif
+        return CGSize(width: 72, height: 80)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -388,13 +427,17 @@ private struct BrowserResultRows: View {
                         HStack(spacing: 12) {
                             if let photo = thumbnail(row.image, size: 200) {
                                 Image(uiImage: photo).resizable().scaledToFit()
-                                    .frame(width: 72, height: 80).clipShape(.rect(cornerRadius: 10))
+                                    .frame(width: photoSize.width, height: photoSize.height)
+                                    .clipShape(.rect(cornerRadius: 10))
                             } else {
                                 Image(systemName: preview.symbol).frame(width: 36, height: 44)
                                     .foregroundStyle(theme.action)
                             }
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(verbatim: row.title).font(.bighelp(.subheadline, weight: .semibold)).lineLimit(2)
+                                    #if targetEnvironment(macCatalyst)
+                                    .fixedSize(horizontal: false, vertical: preview.kind == "shopping")
+                                    #endif
                                 Text(verbatim: url.host ?? "").font(.bighelp(.caption)).foregroundStyle(theme.secondaryText)
                                 if let detail = row.displayDetail {
                                     Text(verbatim: String(detail.prefix(140))).font(.bighelp(.caption)).lineLimit(3)
