@@ -18,7 +18,7 @@ extension ChatView {
                 rows.append(.divider("Group chat started"))
             }
             rows += transcript()
-            if model.isSending, model.memberIDs == ["default"], let turn = model.nativeTurnID,
+            if model.isSending, model.memberIDs.count == 1, let turn = model.nativeTurnID,
                model.activityLedger.events(for: turn).contains(where: { $0.toolName == "mcp__agentbrowser__browser" }) {
                 rows.append(.browserPreview(turn))
             }
@@ -177,7 +177,8 @@ extension ChatView {
         switch row {
         case .transcript(let row): transcriptRow(row)
         case .browserPreview(let turn):
-            HTMLAppCardView(app: BrowserPreview.liveCard, cardID: "browser-" + turn)
+            HTMLAppCardView(app: BrowserPreview.liveCard(for: model.memberIDs.first ?? ""),
+                            cardID: "browser-" + turn, activeTurn: true)
         case .workTrailHeader(let turn, let isLive):
             ChatWorkTrailCard(turn: turn, rendersExpandedEvents: false, isLive: isLive,
                               waiting: activityWaiting(for: turn), onDisclosureChange: beginDisclosureReview)

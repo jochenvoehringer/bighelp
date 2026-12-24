@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import Bighelp
 
 /// An agent's HTML app in a chat (docs/HTML_APPS.md): the `html_app` card element, the answer the
@@ -306,6 +307,42 @@ final class HTMLAppsFakeClient: HTMLAppsClient {
 
 @MainActor
 struct BrowserPreviewTests {
+    @Test func browserFramesRequireActiveMatchingProfile() {
+        let app = BrowserPreview.liveCard(for: "finance")
+        #expect(BrowserPreview.queryID(for: app, profile: "finance", activeTurn: true) == app.appID)
+        #expect(BrowserPreview.queryID(for: app, profile: "finance") == nil)
+        #expect(BrowserPreview.queryID(for: app, profile: "default", activeTurn: true) == nil)
+        #expect(app.appID != BrowserPreview.liveID)
+    }
+
+    @Test func browserProductsStayPairedAndUsePageFallback() async throws {
+        let rows = BrowserPreview.products(in: """
+        - [Desk (white)](https://shop.example/a) – 95,20 € statt 208,00 € (kein Foto geprüft)
+        - [Desk B](https://shop.example/b) – 125 € ![Produkt](https://cdn.example/picture)
+        - [Repeat](https://shop.example/a) – 45 €
+        - [Unsafe](https://127.0.0.1/x) – 1 €
+        - [Unknown](https://shop.example/c) [Other](https://shop.example/d) – 5 €
+        """)
+        try #require(rows.count == 2)
+        #expect(rows[0].photo == nil)
+        #expect(rows[0].item.previous == "208,00 €")
+        #expect(rows[1].photo?.lastPathComponent == "picture")
+        for path in ["photo?id=5", "index.html"] {
+            let text = "[Desk](https://shop.example/a) – 95 € ![Produkt](https://cdn.example/\(path))"
+            #expect(BrowserPreview.products(in: text).first?.photo == nil)
+        }
+        let store = LinkPreviewStore(loader: .fixture, directory: nil)
+        for row in rows {
+            let picture = await row.picture(store: store)
+            #expect(picture?.hasPrefix("data:image/jpeg;base64,") == true)
+        }
+        let blank = UIGraphicsImageRenderer(size: CGSize(width: 100, height: 100)).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 100, height: 100))
+        }
+        #expect(BrowserPreview.Product.thumbnail(blank) == nil)
+    }
+
     @Test func separatesBrowserResultsFromUnrelatedApps() {
         let app = HTMLAppCard(appID: "a_b10c01" + String(repeating: "1", count: 26), title: "Search",
                               description: "Three results", sendsAnswers: false, isLive: true)

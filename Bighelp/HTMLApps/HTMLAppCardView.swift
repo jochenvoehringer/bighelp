@@ -1,6 +1,10 @@
 import SwiftUI
 import ImageIO
 
+extension EnvironmentValues {
+    @Entry var browserAnswer: String = ""
+}
+
 /// An agent's app in the chat (DESIGN.md › Agents' apps): an icon, the title, the agent's
 /// description, what the app does ("Sends answers", "Live data"), and Open App. The chat only ever
 /// draws this card; the page loads when the person opens it.
@@ -9,6 +13,9 @@ struct HTMLAppCardView: View {
     let app: HTMLAppCard
     /// The card's own ID, which keeps the answer it sent apart from other cards'.
     let cardID: String
+    var activeTurn = false
+    @Environment(\.browserAnswer) private var answer
+    @AppStorage(LinkPreviewPreferences.enabledKey) private var showPictures = true
 
     @Environment(\.chatCardInteractions) private var interactions
     @Environment(\.bighelpLoaderMotionOverride) private var motion
@@ -18,12 +25,19 @@ struct HTMLAppCardView: View {
     private var key: PreviewKey { PreviewKey(query: query, scope: identity?.scope) }
     private var preview: BrowserPreview? { loadedKey == key ? loaded : nil }
     private var query: String? {
-        // Only a current browser tool call may auto-display the live desktop.
-        if app.appID == BrowserPreview.liveID && !cardID.hasPrefix("browser-") { return nil }
-        return BrowserPreview.queryID(for: app)
+        guard let profile = identity?.scope.profileID else { return nil }
+        if legacy {
+            // Local key only. Never ask the live browser to reconstruct an old reply.
+            return "a_b10c02" + HTMLAppHash.sha256(Data((cardID + "\n" + answer).utf8)).prefix(26)
+        }
+        return BrowserPreview.queryID(for: app, profile: profile, activeTurn: activeTurn)
+    }
+    private var legacy: Bool {
+        guard !activeTurn, let profile = identity?.scope.profileID else { return false }
+        return app.isLive && !app.sendsAnswers && app.appID == BrowserPreview.liveID(for: profile)
     }
     private var watching: Bool { phase == .active && !isOpen && motion.sceneInactive != true }
-    private var live: Bool { query == BrowserPreview.liveID }
+    private var live: Bool { activeTurn && query != nil }
     private var browser: Bool { query != nil }
     @State private var isOpen = false
     @State private var hasAnswered = false
@@ -46,7 +60,7 @@ struct HTMLAppCardView: View {
                     .background(theme.action, in: .rect(cornerRadius: 12, style: .continuous))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(app.title)
+                    Text(legacy && preview != nil ? "Produkte" : app.title)
                         .font(.bighelp(.headline))
                         .foregroundStyle(theme.primaryText)
                     if preview?.rows.isEmpty != false {
@@ -65,7 +79,7 @@ struct HTMLAppCardView: View {
             }
             if browser {
                 if live && preview?.frame != nil { tag("Live", symbol: nil) }
-                if !live { tag("Ergebnis", symbol: "bookmark") }
+                if !live && (!legacy || preview != nil) { tag("Ergebnis", symbol: "bookmark") }
             } else if app.sendsAnswers || app.isLive {
                 HStack(spacing: BighelpTokens.space8) {
                     if app.sendsAnswers { tag("Sends answers", symbol: "arrowshape.turn.up.left") }
@@ -101,7 +115,7 @@ struct HTMLAppCardView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("html-app.card")
         .onAppear(perform: readAnswered)
-        .task(id: Request(key: key, active: watching)) {
+        .task(id: Request(key: key, active: watching, pictures: showPictures)) {
             let requestKey = key
             if loadedKey != requestKey || live {
                 loaded = nil
@@ -113,7 +127,26 @@ struct HTMLAppCardView: View {
                 guard !Task.isCancelled, loadedKey == requestKey else { return }
                 loaded = saved
             }
-            if live && scope.profileID != "default" { return }
+            if legacy {
+                let products = BrowserPreview.products(in: answer)
+                guard !products.isEmpty else { return }
+                var rows = products.map(\.item)
+                if let saved = loaded, saved.rows.map(\.url) == rows.map(\.url) { rows = saved.rows }
+                loaded = BrowserPreview(kind: "shopping", frame: nil, items: rows, paused: nil)
+                guard showPictures else { return }
+                for index in rows.indices where rows[index].image == nil {
+                    guard !Task.isCancelled, loadedKey == requestKey else { return }
+                    let product = products[index]
+                    guard let photo = await product.picture(), !Task.isCancelled, loadedKey == requestKey else { continue }
+                    rows[index].image = photo
+                    let result = BrowserPreview(kind: "shopping", frame: nil, items: rows, paused: nil)
+                    loaded = result
+                    if let data = try? JSONEncoder().encode(result) {
+                        await BrowserResultCache.shared.save(String(decoding: data, as: UTF8.self), scope: scope, query: query)
+                    }
+                }
+                return
+            }
             do {
                 try await Task.sleep(for: .milliseconds(250))
                 repeat {
@@ -151,6 +184,7 @@ struct HTMLAppCardView: View {
     private struct Request: Equatable {
         let key: PreviewKey
         let active: Bool
+        let pictures: Bool
     }
 
     private func readAnswered() {
@@ -179,22 +213,102 @@ struct HTMLAppCardView: View {
 /// The preview namespace uses a separate read-only data ID. Scrolling past a result
 /// must neither open its tab nor reset its idle timer.
 struct BrowserPreview: Codable, Sendable {
-    static let liveID = "a_" + HTMLAppHash.sha256(Data("docker-browser.v1.default".utf8)).prefix(32)
-    static var liveCard: HTMLAppCard {
-        HTMLAppCard(appID: liveID, title: "Browser", description: "HERMES", sendsAnswers: false, isLive: true)
+    static let liveID = liveID(for: "default")
+    static func liveID(for profile: String) -> String {
+        "a_" + HTMLAppHash.sha256(Data("docker-browser.v1.\(profile)".utf8)).prefix(32)
     }
 
-    static func queryID(for app: HTMLAppCard) -> String? {
+    static func name(for profile: String) -> String {
+        profile == "default" ? "HERMES" : profile.uppercased()
+    }
+
+    static func liveCard(for profile: String) -> HTMLAppCard {
+        HTMLAppCard(appID: liveID(for: profile), title: "Browser", description: name(for: profile),
+                    sendsAnswers: false, isLive: true)
+    }
+
+    static func queryID(for app: HTMLAppCard, profile: String = "default", activeTurn: Bool = false) -> String? {
         guard app.isLive, !app.sendsAnswers, HTMLAppCard.isAppID(app.appID) else { return nil }
-        if app.appID == liveID { return liveID }
+        if activeTurn { return app.appID == liveID(for: profile) ? app.appID : nil }
         guard app.appID.hasPrefix("a_b10c01") else { return nil }
         return "a_b10c02" + app.appID.dropFirst(8)
+    }
+
+    struct Product {
+        let item: Item
+        let photo: URL?
+
+        @MainActor
+        func picture(store: LinkPreviewStore = .shared) async -> String? {
+            for target in [photo, item.destination].compactMap({ $0 }) where target.query == nil {
+                guard !Task.isCancelled else { return nil }
+                guard case .preview = await store.load(target),
+                      let image = await store.picture(for: target), let jpeg = Self.thumbnail(image) else { continue }
+                return "data:image/jpeg;base64," + jpeg.base64EncodedString()
+            }
+            return nil
+        }
+
+        // Treat empty lazy-loading placeholders as missing, including on white products.
+        @MainActor
+        static func thumbnail(_ image: UIImage) -> Data? {
+            guard let cg = image.cgImage, min(cg.width, cg.height) >= 80 else { return nil }
+            var pixels = [UInt8](repeating: 255, count: 32 * 32)
+            let visible = pixels.withUnsafeMutableBufferPointer { buffer in
+                guard let context = CGContext(data: buffer.baseAddress, width: 32, height: 32,
+                    bitsPerComponent: 8, bytesPerRow: 32, space: CGColorSpaceCreateDeviceGray(),
+                    bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+                context.draw(cg, in: CGRect(x: 0, y: 0, width: 32, height: 32))
+                return Int(buffer.max() ?? 0) - Int(buffer.min() ?? 0) > 5
+            }
+            guard visible else { return nil }
+            let scale = min(1, 200 / max(image.size.width, image.size.height))
+            let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            return UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.8) { ctx in
+                UIColor.white.setFill()
+                ctx.fill(CGRect(origin: .zero, size: size))
+                image.draw(in: CGRect(origin: .zero, size: size))
+            }
+        }
+    }
+
+    // Older browser cards carry the results in the adjacent Markdown, not in the live frame.
+    static func products(in answer: String) -> [Product] {
+        var products: [Product] = []
+        var inCode = false
+        for line in answer.prefix(64_000).split(whereSeparator: \.isNewline) {
+            if line.trimmingCharacters(in: .whitespaces).hasPrefix("```") { inCode.toggle(); continue }
+            guard !inCode, line.utf8.count <= 4096 else { continue }
+            let links = line.matches(of: #/\[([^\]]{1,160})\]\((https://[^\s)]+)\)/#)
+            guard let link = links.first, !line[..<link.range.lowerBound].hasSuffix("!"),
+                  links.count == 1 || (links.count == 2 && links[1].0.hasPrefix("[Produkt]") &&
+                    line[..<links[1].range.lowerBound].hasSuffix("!")) else { continue }
+            let amounts = line[link.range.upperBound...].matches(of: #/[0-9][0-9.,]*\s*(?:€|EUR)/#)
+            guard let amount = amounts.first else { continue }
+            let item = Item(title: String(link.1), url: String(link.2), image: nil, price: String(amount.0),
+                            previous: amounts.count > 1 && line[amount.range.upperBound..<amounts[1].range.lowerBound].contains("statt")
+                                ? String(amounts[1].0) : nil, detail: nil, address: nil)
+            guard let destination = item.destination, LinkPreviewPolicy.loadableURL(destination) == destination,
+                  !products.contains(where: { $0.item.url == item.url }) else { continue }
+            var photo: URL?
+            if links.count == 2, let url = URL(string: String(links[1].2)), url.port == nil,
+               url.query == nil, url.path.count > 1, url.absoluteString.utf8.count <= 2048,
+               ["", "jpg", "jpeg", "webp", "png", "avif"].contains(url.pathExtension.lowercased()),
+               LinkPreviewPolicy.loadableURL(url) == url { photo = url }
+            products.append(Product(item: item, photo: photo))
+            if products.count == 5 { break }
+        }
+        return products
     }
 
     struct Item: Codable, Sendable {
         let title: String
         let url: String
-        let image, price, previous, detail, address: String?
+        var image: String?
+        let price, previous, detail, address: String?
 
         var destination: URL? {
             guard title.count <= 160, !title.isEmpty, url.count <= 2048,
@@ -273,7 +387,7 @@ private struct BrowserResultRows: View {
                     Link(destination: url) {
                         HStack(spacing: 12) {
                             if let photo = thumbnail(row.image, size: 200) {
-                                Image(uiImage: photo).resizable().scaledToFill()
+                                Image(uiImage: photo).resizable().scaledToFit()
                                     .frame(width: 72, height: 80).clipShape(.rect(cornerRadius: 10))
                             } else {
                                 Image(systemName: preview.symbol).frame(width: 36, height: 44)

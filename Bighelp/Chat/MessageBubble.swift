@@ -650,6 +650,8 @@ struct MessageBubble: View {
                     case .card(let card):
                         BighelpCardView(card: card)
                             .cardImageCopy(BighelpCardView(card: card))
+                            .environment(\.browserAnswer, role == .assistant && !isInterimReply &&
+                                delivery?.lowercased() != "streaming" ? text : "")
                     }
                 case .table(let table):
                     ChatMarkdownTableView(table: table,

@@ -84,7 +84,7 @@ struct HTMLAppScreen: View {
         }
         // display.observe supplies the current geometry and control lease on attach.
         // A separate display.status snapshot can be stale during a cold start.
-        viewer = BotScreenViewerModel(agentID: model.agentID, agentName: "HERMES",
+        viewer = BotScreenViewerModel(agentID: model.agentID, agentName: BrowserPreview.name(for: model.agentID),
                                       size: .standard, service: service)
     }
 

@@ -93,6 +93,17 @@ final class HTMLAppsUITests: BighelpUITestCase {
     }
 
     @MainActor
+    func testBrowserMarkdownResults() throws {
+        let app = makeApp()
+        app.launchArguments = ["-use-demo-fixtures", "-disable-demo-delays", "-test-html-apps",
+                               "-test-browser-markdown", "-start-chat", "-loopdy.settings.nerd-mode", "NO"]
+        app.launch()
+        XCTAssertTrue(element("browser.result.1", in: app).waitForExistence(timeout: 15))
+        XCTAssertFalse(element("browser.preview", in: app).exists)
+        save("browser-markdown-results", app.screenshot())
+    }
+
+    @MainActor
     func testBrowserResults() throws {
         for appearance in ["light", "dark"] {
             let app = makeApp()

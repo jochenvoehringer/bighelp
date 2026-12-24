@@ -355,10 +355,18 @@ final class DirectHermesBrowserAuthentication: NSObject, ASWebAuthenticationPres
     }
 
     #if targetEnvironment(macCatalyst)
-    /// bighelp's own link scheme; opening it brings the app back from the browser.
-    private static let returnURL = URL(string: "app.loopdy.mobile://signed-in")!
-    private static let receivedMessage = "<p>Signed in. <a href=\"app.loopdy.mobile://signed-in\">Return to Bighelp</a>"
-        + " and close this tab.</p>"
+    // A side-by-side build must never activate the original app after sign-in.
+    static func returnURL(for bundleID: String?) -> URL? {
+        guard bundleID == "app.loopdy.mobile" else { return nil }
+        return URL(string: "app.loopdy.mobile://signed-in")
+    }
+
+    private static var receivedMessage: String {
+        guard let url = returnURL(for: Bundle.main.bundleIdentifier) else {
+            return "<p>Sign-in received. Return to the app where you started and close this tab.</p>"
+        }
+        return "<p>Signed in. <a href=\"\(url.absoluteString)\">Return to Bighelp</a> and close this tab.</p>"
+    }
     #else
     private static let receivedMessage = "<p>Sign-in received. Return to Bighelp.</p>"
     #endif
@@ -423,9 +431,12 @@ final class DirectHermesBrowserAuthentication: NSObject, ASWebAuthenticationPres
         guard let code = state.finishResponse() else { return }
         complete(.success(code))
         #if targetEnvironment(macCatalyst)
-        // Signing in happened in the browser; open bighelp's own link to come
-        // back to the front (no route handles it, so nothing else happens).
-        if authorizeOpener == nil { UIApplication.shared.open(Self.returnURL) }
+        guard authorizeOpener == nil else { return }
+        if let url = Self.returnURL(for: Bundle.main.bundleIdentifier) {
+            UIApplication.shared.open(url)
+        } else if let session = anchor?.windowScene?.session {
+            UIApplication.shared.requestSceneSessionActivation(session, userActivity: nil, options: nil)
+        }
         #endif
     }
 

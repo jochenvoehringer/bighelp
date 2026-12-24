@@ -67,6 +67,16 @@ extension ConversationFixtures {
             items = [TimelineItem(id: "desk-results", role: .assistant, sender: agent,
                                   content: .message(HTMLAppsFixture.fenced(card)), metadata: .init(sourceOrder: 1))]
         }
+        if ProcessInfo.processInfo.arguments.contains("-test-browser-markdown") {
+            let text = """
+            [Desk A](https://shop.example/one) – 79,00 € ![Produkt](https://cdn.example/bighelp-demo-preview.png)
+            [Desk B](https://shop.example/two) – 95,00 € statt 110,00 €
+
+            """
+            items = [TimelineItem(id: "shop-results", role: .assistant, sender: agent,
+                                  content: .message(text + "\n" + HTMLAppsFixture.fenced(BrowserPreview.liveCard(for: "finance"))),
+                                  metadata: .init(sourceOrder: 1))]
+        }
         return SessionRecord(id: "demo-finance", kind: .direct, agentIDs: ["finance"], title: "Apps",
                              items: items, hasAcceptedMessage: true)
     }
