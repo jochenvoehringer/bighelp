@@ -11,7 +11,6 @@ struct HTMLAppScreen: View {
     @State private var model: HTMLAppScreenModel
     private let browserScope: String?
     @State private var viewer: BotScreenViewerModel?
-    @State private var openingViewer = false
     @State private var unavailable = false
     @State private var answerHeight: CGFloat = 0
     @Environment(\.dismiss) private var dismiss
@@ -45,21 +44,21 @@ struct HTMLAppScreen: View {
             if let browserScope, let json = model.dataJSON,
                BrowserPreview.parse(json)?.frame != nil {
                 Button {
-                    Task { await openViewer(scope: browserScope) }
+                    openViewer(scope: browserScope)
                 } label: {
                     Label("Interaktiv öffnen", systemImage: "hand.tap.fill")
                         .frame(maxWidth: .infinity, minHeight: 46)
                 }
                 .buttonStyle(.borderedProminent)
                 .padding(.horizontal)
-                .disabled(openingViewer)
+                .disabled(viewer != nil)
                 .accessibilityIdentifier("browser.interactive")
             }
         }
         .bighelpFullScreenCover(item: $viewer, onDismiss: {}) { viewer in
             BotScreenViewer(model: viewer, chats: [])
         }
-        .alert("Browser nicht erreichbar", isPresented: $unavailable) {
+        .alert("Keine Verbindung zum ursprünglichen Hermes-Server", isPresented: $unavailable) {
             Button("OK", role: .cancel) {}
         }
         .background(theme.canvas)
@@ -77,18 +76,16 @@ struct HTMLAppScreen: View {
     }
 
     // A native tap opens only the agent screen. HTML cannot request control.
-    private func openViewer(scope: String) async {
-        guard !openingViewer else { return }
-        openingViewer = true
-        defer { openingViewer = false }
-        guard let service = HTMLAppHost.browserService(scope),
-              let status = try? await service.status(agentID: model.agentID),
-              status.running, HTMLAppHost.connection()?.scope == scope else {
+    private func openViewer(scope: String) {
+        guard viewer == nil else { return }
+        guard let service = HTMLAppHost.browserService(scope) else {
             unavailable = true
             return
         }
+        // display.observe supplies the current geometry and control lease on attach.
+        // A separate display.status snapshot can be stale during a cold start.
         viewer = BotScreenViewerModel(agentID: model.agentID, agentName: "HERMES",
-                                      size: status.size, service: service)
+                                      size: .standard, service: service)
     }
 
     private var dataWatch: DataWatch {
