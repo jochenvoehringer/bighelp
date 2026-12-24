@@ -369,6 +369,8 @@ struct RootShellView: View {
             } else if let registry = hostRegistry, registry.isWorkspaceReady,
                       (needsInitialHostSetup || (registry.onboardingHostID != nil && !registry.isSetupPresented)) {
                 HostSetupView(registry: registry, allowsDismiss: false)
+            } else if let registry = hostRegistry, registry.needsRestoredSignIn {
+                nativeWorkspace
             } else if nativeWorkspaceStore != nil {
                 if nativeRuntime != nil, !signInEndedBeforeOpening { workspace }
                 // Every computer shows: the home stays on screen, from the computers' saved copies,
@@ -1795,7 +1797,8 @@ private struct NativeWorkspaceStatusView: View {
             Text(message)
         } actions: {
             BighelpConnectionPill(phase: status.phase, label: status.label)
-            if registry?.selectedWorkspace?.requiresAuthentication == true, let host = registry?.selectedHost {
+            if registry?.needsRestoredSignIn == true || registry?.selectedWorkspace?.requiresAuthentication == true,
+               let host = registry?.selectedHost {
                 Button("Sign in again") { registry?.beginAuthentication(for: host) }
                     .accessibilityIdentifier("native-workspace.sign-in-again")
             } else if status.phase != .connecting {
@@ -1804,5 +1807,13 @@ private struct NativeWorkspaceStatusView: View {
         }
         .accessibilityIdentifier("native-workspace.connecting")
         .toolbar { BighelpHostsToolbarLink(registry: registry) }
+    }
+}
+
+private extension BighelpHostRegistry {
+    // The host list may survive a change of signing identity, while the login does not.
+    var needsRestoredSignIn: Bool {
+        guard isWorkspaceReady, selectedHost != nil, let store = selectedWorkspace else { return false }
+        return !store.hasSavedConnection && !store.isConnected && !store.isConnecting
     }
 }
