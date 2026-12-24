@@ -179,6 +179,19 @@ struct BighelpApp: App {
             guard let owner = connections.owner else { return nil }
             return (owner.cacheScopeID, HTMLAppsAPI(client: DirectHermesHTMLAppsClient(workspace: { connections.workspace })))
         }
+        HTMLAppHost.browserService = { scope in
+            guard HTMLAppHost.connection()?.scope == scope else { return nil }
+            if usesDemoWorkspace, !connections.isDirectSelected { return DemoBotScreenService.shared }
+            guard let owner = connections.owner, owner.cacheScopeID == scope,
+                  let hostID = connections.hosts.selectedHostID else { return nil }
+            return LiveBotScreenService(signIn: owner.signIn, hostID: hostID) {
+                guard connections.hosts.selectedHostID == hostID, let current = connections.owner,
+                      current.cacheScopeID == scope, let workspace = connections.workspace,
+                      let client = connections.hosts.selectedWorkspace?.nativeClient else { return nil }
+                return .init(owner: current, workspace: workspace,
+                             streams: client.makeBotScreenStreams(owner: current, currentOwner: { connections.owner }))
+            }
+        }
         let demoAgents = composition.agentDirectory
         Self.startBotsAppState(registry: hostRegistry, connections: connections, fleet: fleet,
                                settings: composition.settings, companions: composition.companion,

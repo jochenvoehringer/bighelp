@@ -114,6 +114,17 @@ final class HTMLAppsUITests: BighelpUITestCase {
             guard open.waitForExistence(timeout: 5) else { XCTFail("No browser button"); return }
             open.tap()
             XCTAssertTrue(element("html-app.screen", in: app).waitForExistence(timeout: 5))
+            let interactive = app.buttons["browser.interactive"]
+            XCTAssertTrue(interactive.waitForExistence(timeout: 8))
+            interactive.tap()
+            let take = app.buttons["screen.viewer.take-control"]
+            XCTAssertTrue(take.waitForExistence(timeout: 8))
+            XCTAssertTrue(take.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+            take.tap()
+            let back = app.buttons["screen.viewer.hand-back"]
+            XCTAssertTrue(back.waitForExistence(timeout: 8))
+            back.tap()
+            XCTAssertTrue(take.waitForExistence(timeout: 8))
             app.terminate()
         }
     }

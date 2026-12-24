@@ -5,6 +5,7 @@ import Observation
 /// app with the computer in use (`BighelpApp`); nil while there is none.
 @MainActor
 enum HTMLAppHost {
+    static var browserService: @MainActor (String) -> (any BotScreenService)? = { _ in nil }
     static var connection: @MainActor () -> (scope: String, api: HTMLAppsAPI)? = { nil }
 }
 

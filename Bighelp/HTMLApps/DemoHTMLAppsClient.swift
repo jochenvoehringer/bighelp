@@ -88,7 +88,8 @@ final class DemoHTMLAppsClient: HTMLAppsClient {
         }
         if appID == "a_b10c01" + String(repeating: "1", count: 26) {
             apps[appID] = App(title: "Drei Schreibtische", description: "Demo", sendsAnswers: false,
-                              html: "<h1>Eiche natur · Studio weiß · Birke</h1>", data: nil)
+                              html: "<h1>Eiche natur · Studio weiß · Birke</h1>",
+                              data: { _ in .object(["frame": .string("demo")]) })
         }
         guard let app = apps[appID] else { throw WorkspaceClientError.rejected(code: "app_not_found") }
         let now = clock()

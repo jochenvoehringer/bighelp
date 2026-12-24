@@ -9,6 +9,10 @@ struct HTMLAppScreen: View {
     let send: @MainActor (String) throws -> Void
 
     @State private var model: HTMLAppScreenModel
+    private let browserScope: String?
+    @State private var viewer: BotScreenViewerModel?
+    @State private var openingViewer = false
+    @State private var unavailable = false
     @State private var answerHeight: CGFloat = 0
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -17,9 +21,10 @@ struct HTMLAppScreen: View {
 
     /// `connection` is the computer the app is on: the one in use for a chat's card, the space's own
     /// computer for a space's page (`TodaySpacesModel.pageConnection`).
-    init(app: HTMLAppCard, agentID: String,
+    init(app: HTMLAppCard, agentID: String, browserScope: String? = nil,
          connection: @escaping @MainActor () -> (scope: String, api: HTMLAppsAPI)? = HTMLAppHost.connection,
          send: @escaping @MainActor (String) throws -> Void) {
+        self.browserScope = browserScope
         self.send = send
         _model = State(initialValue: HTMLAppScreenModel(app: app, agentID: agentID, connection: connection))
     }
@@ -37,6 +42,25 @@ struct HTMLAppScreen: View {
             Divider()
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let browserScope, let json = model.dataJSON,
+               BrowserPreview.parse(json)?.frame != nil {
+                Button {
+                    Task { await openViewer(scope: browserScope) }
+                } label: {
+                    Label("Interaktiv öffnen", systemImage: "hand.tap.fill")
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                }
+                .buttonStyle(.borderedProminent)
+                .padding(.horizontal)
+                .disabled(openingViewer)
+                .accessibilityIdentifier("browser.interactive")
+            }
+        }
+        .bighelpFullScreenCover(item: $viewer, onDismiss: {}) { viewer in
+            BotScreenViewer(model: viewer, chats: [])
+        }
+        .alert("Browser nicht erreichbar", isPresented: $unavailable) {
+            Button("OK", role: .cancel) {}
         }
         .background(theme.canvas)
         .overlay {
@@ -52,9 +76,24 @@ struct HTMLAppScreen: View {
         .accessibilityIdentifier("html-app.screen")
     }
 
+    // A native tap opens only the agent screen. HTML cannot request control.
+    private func openViewer(scope: String) async {
+        guard !openingViewer else { return }
+        openingViewer = true
+        defer { openingViewer = false }
+        guard let service = HTMLAppHost.browserService(scope),
+              let status = try? await service.status(agentID: model.agentID),
+              status.running, HTMLAppHost.connection()?.scope == scope else {
+            unavailable = true
+            return
+        }
+        viewer = BotScreenViewerModel(agentID: model.agentID, agentName: "HERMES",
+                                      size: status.size, service: service)
+    }
+
     private var dataWatch: DataWatch {
         let isOpen = if case .open = model.phase { true } else { false }
-        return DataWatch(isOpen: isOpen, isActive: scenePhase == .active, loadID: model.loadID)
+        return DataWatch(isOpen: isOpen, isActive: viewer == nil && scenePhase == .active, loadID: model.loadID)
     }
 
     private func close() {

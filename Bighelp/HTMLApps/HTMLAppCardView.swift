@@ -135,7 +135,8 @@ struct HTMLAppCardView: View {
         }
         .bighelpFullScreenCover(isPresented: $isOpen, onDismiss: readAnswered) {
             if let interactions, let identity {
-                HTMLAppScreen(app: app, agentID: interactions.scope.profileID, send: { message in
+                HTMLAppScreen(app: app, agentID: interactions.scope.profileID,
+                              browserScope: browser ? identity.scope.authorityID : nil, send: { message in
                     try interactions.reply(message, for: identity)
                 })
             }
